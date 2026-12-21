@@ -15,13 +15,14 @@ if hasattr(sys.stdout, "reconfigure"):
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Depends, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastmcp import FastMCP
 from starlette.responses import StreamingResponse
 import uvicorn
 import asyncio
 
 # 加载配置
 config_path = Path(__file__).parent / "config" / "config.yml"
-with open(config_path, 'r') as f:
+with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f)
 
 # 创建 FastAPI 应用
@@ -70,7 +71,7 @@ async def health_check():
     """健康检查"""
     return {
         "status": "healthy",
-        "services": ["gotify"]
+        "services": ["gotify", "mail"]
     }
 
 
@@ -86,6 +87,11 @@ async def root():
                 "name": "Gotify Notification Service",
                 "path": "/mcp/gotify",
                 "description": "Send push notifications via Gotify"
+            },
+            {
+                "name": "Mail Service",
+                "path": "/mcp/mail",
+                "description": "Read recent mails from configured IMAP accounts"
             }
         ]
     }
@@ -96,138 +102,147 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-# 导入 Gotify MCP 服务
+# 导入 MCP 服务
 from mcp_gotify import mcp as gotify_mcp
+from mcp_mail import mcp as mail_mcp
 
-# MCP SSE 端点 - 使用 FastMCP 原生 SSE 支持
-@app.get("/mcp/gotify")
-@app.post("/mcp/gotify")
-async def gotify_mcp_endpoint(
-    request: Request,
-    authenticated: bool = Depends(verify_token)
-):
-    """
-    Gotify MCP SSE 端点
-    支持标准 MCP over SSE 协议
-    """
-    # 对于 GET 请求，返回 SSE 流
-    if request.method == "GET":
-        async def event_generator():
-            import logging
-            logger = logging.getLogger("uvicorn")
-            logger.info("SSE connection established")
-            
-            # MCP SSE 初始化 - 发送端点信息
-            yield f"event: endpoint\n"
-            yield f"data: /mcp/gotify\n\n"
-            logger.info("Sent endpoint event")
-            
-            # 不主动发送 initialize，等待客户端 POST
-            # 保持连接，等待通过 POST 发来的请求响应
-            try:
-                counter = 0
-                while True:
-                    await asyncio.sleep(30)
-                    counter += 1
-                    logger.info(f"SSE keepalive #{counter}")
-                    # 发送心跳
-                    yield f": keepalive\n\n"
-            except asyncio.CancelledError:
-                logger.info("SSE connection closed")
-                pass
-        
-        return StreamingResponse(
-            event_generator(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Accel-Buffering": "no",
-                "Connection": "keep-alive",
-            }
-        )
-    
-    # 对于 POST 请求，处理 MCP JSON-RPC
-    body = await request.json()
-    method = body.get("method")
-    params = body.get("params", {})
-    request_id = body.get("id", 1)
-    
-    # 处理不同的 MCP 方法
-    if method == "initialize":
-        # 初始化握手
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {
-                    "tools": {}
-                },
-                "serverInfo": {
-                    "name": "Gotify Notification Service",
-                    "version": "1.0.0"
+
+def build_mcp_endpoint(provider: FastMCP, server_name: str, endpoint_path: str):
+    """根据 FastMCP 服务构建标准的 MCP over HTTP 端点处理函数。"""
+
+    async def endpoint(
+        request: Request,
+        authenticated: bool = Depends(verify_token)
+    ):
+        # 对于 GET 请求，返回 SSE 流
+        if request.method == "GET":
+            async def event_generator():
+                import logging
+                logger = logging.getLogger("uvicorn")
+                logger.info("SSE connection established")
+
+                # MCP SSE 初始化 - 发送端点信息
+                yield f"event: endpoint\n"
+                yield f"data: {endpoint_path}\n\n"
+                logger.info("Sent endpoint event")
+
+                # 不主动发送 initialize，等待客户端 POST
+                # 保持连接，等待通过 POST 发来的请求响应
+                try:
+                    counter = 0
+                    while True:
+                        await asyncio.sleep(30)
+                        counter += 1
+                        logger.info(f"SSE keepalive #{counter}")
+                        # 发送心跳
+                        yield f": keepalive\n\n"
+                except asyncio.CancelledError:
+                    logger.info("SSE connection closed")
+                    pass
+
+            return StreamingResponse(
+                event_generator(),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "X-Accel-Buffering": "no",
+                    "Connection": "keep-alive",
                 }
-            }
-        }
-    
-    elif method == "tools/list":
-        # 获取 FastMCP 的工具列表
-        tools = []
-        for tool_name, tool_info in gotify_mcp._tool_manager._tools.items():
-            tools.append({
-                "name": tool_name,
-                "description": tool_info.description or "",
-                "inputSchema": tool_info.parameters or {
-                    "type": "object",
-                    "properties": {},
-                    "required": []
-                }
-            })
-        
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": {"tools": tools}
-        }
-    
-    elif method == "tools/call":
-        tool_name = params.get("name")
-        arguments = params.get("arguments", {})
-        
-        try:
-            # 调用 FastMCP 工具
-            result = await gotify_mcp.call_tool(tool_name, arguments)
+            )
+
+        # 对于 POST 请求，处理 MCP JSON-RPC
+        body = await request.json()
+        method = body.get("method")
+        params = body.get("params", {})
+        request_id = body.get("id", 1)
+
+        # 处理不同的 MCP 方法
+        if method == "initialize":
+            # 初始化握手
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "result": {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": str(result)
-                        }
-                    ]
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {
+                        "tools": {}
+                    },
+                    "serverInfo": {
+                        "name": server_name,
+                        "version": "1.0.0"
+                    }
                 }
             }
-        except Exception as e:
+
+        elif method == "tools/list":
+            # 获取 FastMCP 的工具列表
+            tools = []
+            for tool_name, tool_info in provider._tool_manager._tools.items():
+                tools.append({
+                    "name": tool_name,
+                    "description": tool_info.description or "",
+                    "inputSchema": tool_info.parameters or {
+                        "type": "object",
+                        "properties": {},
+                        "required": []
+                    }
+                })
+
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {"tools": tools}
+            }
+
+        elif method == "tools/call":
+            tool_name = params.get("name")
+            arguments = params.get("arguments", {})
+
+            try:
+                # 调用 FastMCP 工具
+                result = await provider.call_tool(tool_name, arguments)
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": item.text
+                            }
+                            for item in result
+                        ]
+                    }
+                }
+            except Exception as e:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {
+                        "code": -32603,
+                        "message": str(e)
+                    }
+                }
+
+        else:
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "error": {
-                    "code": -32603,
-                    "message": str(e)
+                    "code": -32601,
+                    "message": f"Unknown method: {method}"
                 }
             }
-    
-    else:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "error": {
-                "code": -32601,
-                "message": f"Unknown method: {method}"
-            }
-        }
+
+    return endpoint
+
+
+# MCP 端点 - 挂载各 FastMCP 服务
+gotify_mcp_endpoint = build_mcp_endpoint(gotify_mcp, "Gotify Notification Service", "/mcp/gotify")
+mail_mcp_endpoint = build_mcp_endpoint(mail_mcp, "Mail Service", "/mcp/mail")
+
+app.add_api_route("/mcp/gotify", gotify_mcp_endpoint, methods=["GET", "POST"])
+app.add_api_route("/mcp/mail", mail_mcp_endpoint, methods=["GET", "POST"])
 
 
 # 未来可以添加更多 MCP 服务端点
@@ -249,6 +264,7 @@ if __name__ == "__main__":
 📍 Server Address: http://0.0.0.0:{port}
 🔗 MCP Services:
    • Gotify: http://localhost:{port}/mcp/gotify (SSE)
+   • Mail:   http://localhost:{port}/mcp/mail (SSE)
    
 🔐 Authentication: {'Enabled' if config.get('mcp', {}).get('access_token') else 'Disabled'}
 📊 Health Check: http://localhost:{port}/health

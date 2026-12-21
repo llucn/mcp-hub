@@ -12,7 +12,7 @@ from fastmcp import FastMCP
 
 # 加载配置
 config_path = Path(__file__).parent / "config" / "config.yml"
-with open(config_path, 'r') as f:
+with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f)
 
 # 初始化 FastMCP 实例

@@ -10,6 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 复制应用文件
 COPY main.py .
 COPY mcp_gotify.py .
+COPY mcp_mail.py .
 COPY config/ config/
 
 # 暴露端口
