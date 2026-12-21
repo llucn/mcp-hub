@@ -5,8 +5,13 @@ MCP Hub - Multi-MCP Service Gateway
 统一的 MCP 服务入口，负责 HTTP 监听、路由和认证。
 支持挂载多个独立的 MCP 服务到不同路径。
 """
+import sys
 import yaml
 from pathlib import Path
+
+# Windows 控制台/管道可能使用 GBK 编码，避免打印 emoji 时抛 UnicodeEncodeError
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="replace")
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Depends, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -85,6 +90,11 @@ async def root():
         ]
     }
 
+
+# 确保脚本所在目录在 sys.path 中（嵌入式 Python 不会自动添加）
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
 
 # 导入 Gotify MCP 服务
 from mcp_gotify import mcp as gotify_mcp
