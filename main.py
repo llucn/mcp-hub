@@ -71,7 +71,7 @@ async def health_check():
     """健康检查"""
     return {
         "status": "healthy",
-        "services": ["gotify", "mail"]
+        "services": ["gotify", "mail", "mediawiki"]
     }
 
 
@@ -92,6 +92,11 @@ async def root():
                 "name": "Mail Service",
                 "path": "/mcp/mail",
                 "description": "Read recent mails from configured IMAP accounts"
+            },
+            {
+                "name": "MediaWiki Service",
+                "path": "/mcp/mediawiki",
+                "description": "Read and edit pages on a MediaWiki site"
             }
         ]
     }
@@ -105,6 +110,7 @@ if _SCRIPT_DIR not in sys.path:
 # 导入 MCP 服务
 from mcp_gotify import mcp as gotify_mcp
 from mcp_mail import mcp as mail_mcp
+from mcp_mediawiki import mcp as mediawiki_mcp
 
 
 def build_mcp_endpoint(provider: FastMCP, server_name: str, endpoint_path: str):
@@ -240,9 +246,11 @@ def build_mcp_endpoint(provider: FastMCP, server_name: str, endpoint_path: str):
 # MCP 端点 - 挂载各 FastMCP 服务
 gotify_mcp_endpoint = build_mcp_endpoint(gotify_mcp, "Gotify Notification Service", "/mcp/gotify")
 mail_mcp_endpoint = build_mcp_endpoint(mail_mcp, "Mail Service", "/mcp/mail")
+mediawiki_mcp_endpoint = build_mcp_endpoint(mediawiki_mcp, "MediaWiki Service", "/mcp/mediawiki")
 
 app.add_api_route("/mcp/gotify", gotify_mcp_endpoint, methods=["GET", "POST"])
 app.add_api_route("/mcp/mail", mail_mcp_endpoint, methods=["GET", "POST"])
+app.add_api_route("/mcp/mediawiki", mediawiki_mcp_endpoint, methods=["GET", "POST"])
 
 
 # 未来可以添加更多 MCP 服务端点
@@ -265,6 +273,7 @@ if __name__ == "__main__":
 🔗 MCP Services:
    • Gotify: http://localhost:{port}/mcp/gotify (SSE)
    • Mail:   http://localhost:{port}/mcp/mail (SSE)
+   • Wiki:   http://localhost:{port}/mcp/mediawiki (SSE)
    
 🔐 Authentication: {'Enabled' if config.get('mcp', {}).get('access_token') else 'Disabled'}
 📊 Health Check: http://localhost:{port}/health
