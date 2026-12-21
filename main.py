@@ -71,7 +71,7 @@ async def health_check():
     """健康检查"""
     return {
         "status": "healthy",
-        "services": ["gotify", "mail", "mediawiki"]
+        "services": ["gotify", "mail", "mediawiki", "stringer-rss"]
     }
 
 
@@ -97,6 +97,11 @@ async def root():
                 "name": "MediaWiki Service",
                 "path": "/mcp/mediawiki",
                 "description": "Read and edit pages on a MediaWiki site"
+            },
+            {
+                "name": "Stringer RSS Service",
+                "path": "/mcp/stringer-rss",
+                "description": "Read RSS feeds and stories from Stringer"
             }
         ]
     }
@@ -111,6 +116,7 @@ if _SCRIPT_DIR not in sys.path:
 from mcp_gotify import mcp as gotify_mcp
 from mcp_mail import mcp as mail_mcp
 from mcp_mediawiki import mcp as mediawiki_mcp
+from mcp_stringer_rss import mcp as stringer_rss_mcp
 
 
 def build_mcp_endpoint(provider: FastMCP, server_name: str, endpoint_path: str):
@@ -247,10 +253,12 @@ def build_mcp_endpoint(provider: FastMCP, server_name: str, endpoint_path: str):
 gotify_mcp_endpoint = build_mcp_endpoint(gotify_mcp, "Gotify Notification Service", "/mcp/gotify")
 mail_mcp_endpoint = build_mcp_endpoint(mail_mcp, "Mail Service", "/mcp/mail")
 mediawiki_mcp_endpoint = build_mcp_endpoint(mediawiki_mcp, "MediaWiki Service", "/mcp/mediawiki")
+stringer_rss_mcp_endpoint = build_mcp_endpoint(stringer_rss_mcp, "Stringer RSS Service", "/mcp/stringer-rss")
 
 app.add_api_route("/mcp/gotify", gotify_mcp_endpoint, methods=["GET", "POST"])
 app.add_api_route("/mcp/mail", mail_mcp_endpoint, methods=["GET", "POST"])
 app.add_api_route("/mcp/mediawiki", mediawiki_mcp_endpoint, methods=["GET", "POST"])
+app.add_api_route("/mcp/stringer-rss", stringer_rss_mcp_endpoint, methods=["GET", "POST"])
 
 
 # 未来可以添加更多 MCP 服务端点
@@ -274,6 +282,7 @@ if __name__ == "__main__":
    • Gotify: http://localhost:{port}/mcp/gotify (SSE)
    • Mail:   http://localhost:{port}/mcp/mail (SSE)
    • Wiki:   http://localhost:{port}/mcp/mediawiki (SSE)
+   • RSS:    http://localhost:{port}/mcp/stringer-rss (SSE)
    
 🔐 Authentication: {'Enabled' if config.get('mcp', {}).get('access_token') else 'Disabled'}
 📊 Health Check: http://localhost:{port}/health

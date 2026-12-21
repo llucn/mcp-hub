@@ -1,0 +1,44 @@
+# MCP Hub 示例配置
+# 复制为 config/config.yml 后按实际环境修改：
+#   cp config/config.yml.example config/config.yml
+
+mcp:
+  # 服务监听端口
+  port: 8080
+  # 访问令牌（可选）。留空或删除则禁用认证
+  access_token: your_secret_token_here
+
+gotify:
+  # Gotify 服务器地址（末尾不要带 /）
+  url: https://push.example.com
+  # Gotify 应用 token
+  key: your_gotify_app_key
+  # 默认推送优先级（0-9）
+  default_priority: 5
+
+mail:
+  # 可配置多个邮箱账号，id 需唯一
+  accounts:
+    - id: 1
+      name: 工作邮箱
+      host: imap.example.com
+      port: 993
+      ssl: true
+      username: user@example.com
+      # QQ/163 等邮箱通常需要使用授权码而非登录密码
+      password: your_email_password
+      # 要读取的邮箱文件夹，默认 INBOX
+      mailbox: INBOX
+
+mediawiki:
+  # MediaWiki 站点地址（无需包含 /api.php）
+  url: https://wiki.example.com
+  username: your_wiki_username
+  password: your_wiki_password
+
+stringer_rss:
+  # Stringer RSS 使用的 PostgreSQL 数据库
+  database_hostname: db.example.com
+  database_user: stringer
+  database_password: your_db_password
+  database_name: stringer
