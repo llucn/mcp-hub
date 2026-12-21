@@ -12,6 +12,7 @@ COPY main.py .
 COPY mcp_gotify.py .
 COPY mcp_mail.py .
 COPY mcp_mediawiki.py .
+COPY mcp_stringer_rss.py .
 COPY config/ config/
 
 # 暴露端口
