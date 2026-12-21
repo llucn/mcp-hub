@@ -12,7 +12,7 @@ import imaplib
 import json
 import os
 import ssl
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -36,6 +36,7 @@ mcp = FastMCP("Mail Service")
 
 ACCOUNTS = config.get("mail", {}).get("accounts", []) or []
 DEFAULT_LIMIT = 20
+DEFAULT_HOURS = 24
 IMAP_TIMEOUT = 30
 
 
@@ -124,17 +125,27 @@ def _decode_header_value(raw):
     return "".join(decoded)
 
 
-def _parse_date(date_str):
-    """将邮件 Date 头转为 ISO-8601 字符串，解析失败返回原始字符串。"""
+def _parse_date_dt(date_str):
+    """将邮件 Date 头解析为带时区的 datetime，解析失败返回 None。"""
     if not date_str:
         return None
     try:
         dt = email.utils.parsedate_to_datetime(date_str)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).isoformat()
     except Exception:
-        return date_str.strip()
+        return None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _parse_date(date_str):
+    """将邮件 Date 头转为 ISO-8601 字符串，解析失败返回原始字符串。"""
+    dt = _parse_date_dt(date_str)
+    if dt is None:
+        return date_str.strip() if date_str else None
+    return dt.astimezone(timezone.utc).isoformat()
 
 
 def _extract_plain_body(msg):
@@ -173,14 +184,16 @@ def _extract_attachments(msg):
 
 # ── 核心：收取单个账号 ────────────────────────────────────────────────────────
 
-def _fetch_messages(account, limit):
-    """连接单个 IMAP 账号，返回最近 limit 封邮件（最新的在前）。"""
+def _fetch_messages(account, limit, hours=DEFAULT_HOURS):
+    """连接单个 IMAP 账号，返回最近 hours 小时内最新的 limit 封邮件（最新的在前）。"""
     host = account.get("host", "")
     use_ssl = account.get("ssl", True)
     port = int(account.get("port", 993 if use_ssl else 143))
     username = account.get("username", "")
     password = str(account.get("password", ""))
     mailbox = account.get("mailbox", "INBOX")
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
 
     mail = _connect_imap(host, port, use_ssl)
     try:
@@ -190,26 +203,32 @@ def _fetch_messages(account, limit):
         if status != "OK":
             raise RuntimeError(f"SELECT {mailbox} failed: {data}")
 
-        status, data = mail.search(None, "ALL")
+        # IMAP SINCE 只精确到日期，先粗筛，再按 Date 头精确过滤
+        since_date = cutoff.strftime("%d-%b-%Y")
+        status, data = mail.search(None, "SINCE", since_date)
         if status != "OK":
             raise RuntimeError(f"SEARCH failed: {data}")
 
         all_ids = data[0].split()
-        ids_to_fetch = all_ids[-limit:]  # 最新的在列表末尾
 
         messages = []
-        for uid in reversed(ids_to_fetch):  # 最新的先输出
+        for uid in reversed(all_ids):  # 最新的先输出
+            if len(messages) >= limit:
+                break
             status, msg_data = mail.fetch(uid, "(RFC822)")
             if status != "OK" or not msg_data or msg_data[0] is None:
                 continue
 
             msg = email.message_from_bytes(msg_data[0][1])
+            sent_at = _parse_date_dt(msg.get("Date"))
+            if sent_at is None or sent_at < cutoff:
+                continue
             messages.append({
                 "uid": uid.decode(),
                 "subject": _decode_header_value(msg.get("Subject")),
                 "from": _decode_header_value(msg.get("From")),
                 "to": _decode_header_value(msg.get("To")),
-                "date": _parse_date(msg.get("Date")),
+                "date": sent_at.astimezone(timezone.utc).isoformat(),
                 "attachments": _extract_attachments(msg),
                 "body": _extract_plain_body(msg),
             })
@@ -238,12 +257,13 @@ def get_accounts() -> str:
 
 
 @mcp.tool()
-def get_mails(account_id: int, limit: int = DEFAULT_LIMIT) -> str:
+def get_mails(account_id: int, limit: int = DEFAULT_LIMIT, hours: int = DEFAULT_HOURS) -> str:
     """Fetch recent mails from a mailbox account.
 
     Args:
         account_id: Account id from get_accounts (required)
         limit: Maximum number of mails to return (optional, defaults to 20)
+        hours: Only return mails sent within the last N hours (optional, defaults to 24)
 
     Returns:
         JSON array of mails, newest first. Each mail has:
@@ -255,6 +275,8 @@ def get_mails(account_id: int, limit: int = DEFAULT_LIMIT) -> str:
 
     if limit is None or limit <= 0:
         limit = DEFAULT_LIMIT
+    if hours is None or hours <= 0:
+        hours = DEFAULT_HOURS
 
-    messages = _fetch_messages(account, limit)
+    messages = _fetch_messages(account, limit, hours)
     return json.dumps(messages, ensure_ascii=False)
