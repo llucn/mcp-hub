@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
 COPY mcp_gotify.py .
 COPY mcp_mail.py .
+COPY mcp_mediawiki.py .
 COPY config/ config/
 
 # 暴露端口
