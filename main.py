@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""
+MCP Hub - Multi-MCP Service Gateway
+
+统一的 MCP 服务入口，负责 HTTP 监听、路由和认证。
+支持挂载多个独立的 MCP 服务到不同路径。
+"""
+import yaml
+from pathlib import Path
+from typing import Optional
+from fastapi import FastAPI, HTTPException, Depends, Request, Response
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from starlette.responses import StreamingResponse
+import uvicorn
+import asyncio
+
+# 加载配置
+config_path = Path(__file__).parent / "config" / "config.yml"
+with open(config_path, 'r') as f:
+    config = yaml.safe_load(f)
+
+# 创建 FastAPI 应用
+app = FastAPI(
+    title="MCP Hub",
+    description="Multi-MCP Service Gateway",
+    version="1.0.0"
+)
+
+# 认证依赖
+security = HTTPBearer(auto_error=False)
+
+def verify_token(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    access_token: Optional[str] = None
+) -> bool:
+    """
+    验证访问令牌
+    支持 Bearer token 或 query 参数
+    """
+    expected_token = config.get('mcp', {}).get('access_token')
+    
+    # 如果没有配置 token，则不需要验证
+    if not expected_token:
+        return True
+    
+    # 从 Bearer token 或 query 参数获取
+    provided_token = None
+    if credentials:
+        provided_token = credentials.credentials
+    elif access_token:
+        provided_token = access_token
+    
+    if provided_token != expected_token:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing access token"
+        )
+    
+    return True
+
+
+# 健康检查端点（无需认证）
+@app.get("/health")
+async def health_check():
+    """健康检查"""
+    return {
+        "status": "healthy",
+        "services": ["gotify"]
+    }
+
+
+# 根路径信息（无需认证）
+@app.get("/")
+async def root():
+    """服务信息"""
+    return {
+        "name": "MCP Hub",
+        "version": "1.0.0",
+        "mcp_services": [
+            {
+                "name": "Gotify Notification Service",
+                "path": "/mcp/gotify",
+                "description": "Send push notifications via Gotify"
+            }
+        ]
+    }
+
+
+# 导入 Gotify MCP 服务
+from mcp_gotify import mcp as gotify_mcp
+
+# MCP SSE 端点 - 使用 FastMCP 原生 SSE 支持
+@app.get("/mcp/gotify")
+@app.post("/mcp/gotify")
+async def gotify_mcp_endpoint(
+    request: Request,
+    authenticated: bool = Depends(verify_token)
+):
+    """
+    Gotify MCP SSE 端点
+    支持标准 MCP over SSE 协议
+    """
+    # 对于 GET 请求，返回 SSE 流
+    if request.method == "GET":
+        async def event_generator():
+            import logging
+            logger = logging.getLogger("uvicorn")
+            logger.info("SSE connection established")
+            
+            # MCP SSE 初始化 - 发送端点信息
+            yield f"event: endpoint\n"
+            yield f"data: /mcp/gotify\n\n"
+            logger.info("Sent endpoint event")
+            
+            # 不主动发送 initialize，等待客户端 POST
+            # 保持连接，等待通过 POST 发来的请求响应
+            try:
+                counter = 0
+                while True:
+                    await asyncio.sleep(30)
+                    counter += 1
+                    logger.info(f"SSE keepalive #{counter}")
+                    # 发送心跳
+                    yield f": keepalive\n\n"
+            except asyncio.CancelledError:
+                logger.info("SSE connection closed")
+                pass
+        
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            }
+        )
+    
+    # 对于 POST 请求，处理 MCP JSON-RPC
+    body = await request.json()
+    method = body.get("method")
+    params = body.get("params", {})
+    request_id = body.get("id", 1)
+    
+    # 处理不同的 MCP 方法
+    if method == "initialize":
+        # 初始化握手
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {
+                    "tools": {}
+                },
+                "serverInfo": {
+                    "name": "Gotify Notification Service",
+                    "version": "1.0.0"
+                }
+            }
+        }
+    
+    elif method == "tools/list":
+        # 获取 FastMCP 的工具列表
+        tools = []
+        for tool_name, tool_info in gotify_mcp._tool_manager._tools.items():
+            tools.append({
+                "name": tool_name,
+                "description": tool_info.description or "",
+                "inputSchema": tool_info.parameters or {
+                    "type": "object",
+                    "properties": {},
+                    "required": []
+                }
+            })
+        
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {"tools": tools}
+        }
+    
+    elif method == "tools/call":
+        tool_name = params.get("name")
+        arguments = params.get("arguments", {})
+        
+        try:
+            # 调用 FastMCP 工具
+            result = await gotify_mcp.call_tool(tool_name, arguments)
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": str(result)
+                        }
+                    ]
+                }
+            }
+        except Exception as e:
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {
+                    "code": -32603,
+                    "message": str(e)
+                }
+            }
+    
+    else:
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {
+                "code": -32601,
+                "message": f"Unknown method: {method}"
+            }
+        }
+
+
+# 未来可以添加更多 MCP 服务端点
+# @app.get("/mcp/other")
+# @app.post("/mcp/other")
+# async def other_mcp_endpoint(...):
+#     ...
+
+
+if __name__ == "__main__":
+    # 从配置读取端口
+    port = config.get('mcp', {}).get('port', 8080)
+    
+    print(f"""
+╔══════════════════════════════════════════════════════════════════╗
+║                         MCP Hub Starting                          ║
+╚══════════════════════════════════════════════════════════════════╝
+
+📍 Server Address: http://0.0.0.0:{port}
+🔗 MCP Services:
+   • Gotify: http://localhost:{port}/mcp/gotify (SSE)
+   
+🔐 Authentication: {'Enabled' if config.get('mcp', {}).get('access_token') else 'Disabled'}
+📊 Health Check: http://localhost:{port}/health
+
+═══════════════════════════════════════════════════════════════════
+""")
+    
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=port,
+        log_level="info"
+    )
