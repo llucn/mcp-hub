@@ -7,6 +7,9 @@ mcp:
   port: 8080
   # 访问令牌（可选）。留空或删除则禁用认证
   access_token: your_secret_token_here
+  # 邮件日报工作流使用的 Anthropic 兼容接口（参数见 config/workflow.yml）
+  anthropic_base_url: https://api.anthropic.com
+  anthropic_auth_token: your_anthropic_api_key
 
 gotify:
   # Gotify 服务器地址（末尾不要带 /）

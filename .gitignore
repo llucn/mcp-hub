@@ -44,6 +44,7 @@ nohup.out
 
 # Config (if sensitive)
 config/config.yml
+config/workflow.yml
 
 # Test files
 .pytest_cache/
