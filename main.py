@@ -103,6 +103,14 @@ async def root():
                 "path": "/mcp/stringer-rss",
                 "description": "Read RSS feeds and stories from Stringer"
             }
+        ],
+        "workflows": [
+            {
+                "name": "Email Digest",
+                "path": "/api/email-digest",
+                "method": "POST",
+                "description": "Fetch mails, summarize with LLM agents, publish to MediaWiki and notify via Gotify"
+            }
         ]
     }
 
@@ -259,6 +267,31 @@ app.add_api_route("/mcp/gotify", gotify_mcp_endpoint, methods=["GET", "POST"])
 app.add_api_route("/mcp/mail", mail_mcp_endpoint, methods=["GET", "POST"])
 app.add_api_route("/mcp/mediawiki", mediawiki_mcp_endpoint, methods=["GET", "POST"])
 app.add_api_route("/mcp/stringer-rss", stringer_rss_mcp_endpoint, methods=["GET", "POST"])
+
+
+# Workflow 端点
+from pydantic import BaseModel
+from workflow_email_digest import run_email_digest, is_running as email_digest_running
+
+
+class EmailDigestRequest(BaseModel):
+    publish_wiki: bool = True
+    push_notification: bool = True
+
+
+@app.post("/api/email-digest")
+async def email_digest_endpoint(
+    body: Optional[EmailDigestRequest] = None,
+    authenticated: bool = Depends(verify_token)
+):
+    """启动邮件日报工作流，执行完成后返回结果和过程数据。"""
+    if email_digest_running():
+        raise HTTPException(status_code=409, detail="Email digest workflow is already running")
+    body = body or EmailDigestRequest()
+    return await run_email_digest(
+        publish_wiki=body.publish_wiki,
+        push_notification=body.push_notification,
+    )
 
 
 # 未来可以添加更多 MCP 服务端点

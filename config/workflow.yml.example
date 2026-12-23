@@ -1,0 +1,73 @@
+# Workflow 配置
+# LLM 的 base_url / auth_token 读取自 config/config.yml 的
+#   mcp.anthropic_base_url / mcp.anthropic_auth_token
+
+email_digest:
+  # 输出根目录，每次运行在其下创建 {YYYY-MM-DD HH:mm:ss} 子目录
+  output_dir: /tmp/email-digest
+  # 目录名、日报日期、邮件时间 HH:MM 所用时区
+  timezone: Asia/Shanghai
+
+  # 步骤 1：获取邮件
+  fetch:
+    limit: 20      # 每个账号最多获取的邮件数
+    hours: 24      # 只获取最近 N 小时内的邮件
+
+  # 大模型参数
+  llm:
+    model: claude-sonnet-5-6
+    max_tokens: 1024
+    temperature: null     # null 使用模型默认值（部分新模型不支持自定义）
+    timeout: 120          # 单次请求超时（秒）
+    max_retries: 2
+    max_concurrency: 8    # 单个摘要 Agent 内并发调用数
+    max_body_chars: 8000  # 送入大模型的正文最大字符数（超出截断）
+
+  # LangSmith 追踪：仅当 enabled 为 true 且环境变量 LANGSMITH_API_KEY 已设置时生效
+  langsmith:
+    enabled: false
+    project: email-digest
+
+  # 步骤 4：MediaWiki 发布
+  wiki:
+    title: "Generated/Email-Digest/{date}"
+    summary: "Bot: 自动生成 {date} 邮件日报"
+
+  # 步骤 5：Gotify 通知
+  notify:
+    max_chars: 200   # Gotify 消息长度上限（mcp_gotify 会截断到 200）
+    title: "邮件日报 — {date}"
+    priority: null   # null 表示使用 config.yml 中 gotify.default_priority
+
+  prompts:
+    # 步骤 2：单封邮件摘要（可用变量：{account_name} {subject} {sender} {to} {date} {attachments} {body}）
+    summarize_system: |
+      你是一名邮件助理，负责把邮件压缩成简洁的中文摘要。
+      要求：
+      1. 用 2-3 句中文概括邮件的核心内容、需要的行动和截止时间（如有）；不要照抄原文，不要寒暄。
+      2. 判断这封邮件是否为“重点”：需要本人回复/处理、有截止时间、涉及审批、账单、安全告警或重要决策时为 true；广告、营销、订阅资讯、系统通知等为 false。
+         系统自动通知（GitLab、Jira、CI/CD、监控等）一律为 false，除非邮件明确要求收件人本人评审、审批或处理。
+         同类邮件（例如多条相似的合并请求通知）应得出一致的判断。
+      3. 只输出一个 JSON 对象，不要输出任何其它文字或 Markdown 代码块：
+         {{"summary": "2-3 句中文摘要", "important": true 或 false}}
+    summarize_user: |
+      邮箱账号：{account_name}
+      主题：{subject}
+      发件人：{sender}
+      收件人：{to}
+      时间：{date}
+      附件：{attachments}
+
+      正文：
+      {body}
+
+    # 步骤 3：主要话题（可用变量：{date} {total} {digest} {max_chars}）
+    topics_max_chars: 120   # 主要话题最大字数
+    topics_system: |
+      你是一名邮件助理。根据当天所有邮件的摘要，用 2-3 句中文概括今天邮件的主要话题，
+      优先提及重点邮件与需要处理的事项；同类的系统通知合并成一句概括，不要逐条列举编号。
+      总长度不超过 {max_chars} 个字。只输出这 2-3 句话本身，不要标题、列表或其它说明。
+    topics_user: |
+      日期：{date}，共 {total} 封邮件。各邮件摘要如下：
+
+      {digest}
