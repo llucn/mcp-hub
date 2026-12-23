@@ -71,3 +71,91 @@ email_digest:
       日期：{date}，共 {total} 封邮件。各邮件摘要如下：
 
       {digest}
+
+rss_brief:
+  # 输出根目录，每次运行在其下创建 {YYYY-MM-DD HH:mm:ss} 子目录
+  output_dir: /tmp/rss-brief
+  # 目录名、晨报日期、文章时间 HH:MM 所用时区（数据库中的时间按 UTC 解释）
+  timezone: Asia/Shanghai
+
+  # 步骤 1：获取文章
+  fetch:
+    limit: 20             # 每个 Feed 最多获取的文章数
+    hours: 24             # 只获取最近 N 小时内入库的文章
+    max_concurrency: 4    # 同时查询的 Feed 数
+    exclude_feeds: [4, 6, 7, 15]     # 不参与晨报的 Feed ID，例如 [7, 15]
+
+  # 步骤 2：摘要 Agent（每个 raw 文件一个 Agent，一次大模型调用处理整个 Feed）
+  summarize:
+    max_agents: 4         # 同时运行的摘要 Agent 数，避免大模型压力过大
+    max_body_chars: 1500  # 每篇文章去掉 HTML 后送入大模型的最大字符数
+
+  # 大模型参数
+  llm:
+    model: claude-sonnet-5-6
+    max_tokens: 8192      # 一次调用要输出整个 Feed 的摘要，需留足空间
+    temperature: null     # null 使用模型默认值（部分新模型不支持自定义）
+    timeout: 180          # 单次请求超时（秒）
+    max_retries: 2
+
+  # LangSmith 追踪：仅当 enabled 为 true 且环境变量 LANGSMITH_API_KEY 已设置时生效
+  langsmith:
+    enabled: false
+    project: rss-brief
+
+  # 步骤 4：MediaWiki 发布
+  wiki:
+    title: "Generated/RSS-Brief/{date}"
+    summary: "每日 RSS 晨报 — {date}"
+
+  # 步骤 5：Gotify 通知
+  notify:
+    title: "RSS 晨报 — {date}"
+    max_chars: 200   # Gotify 消息长度上限（mcp_gotify 会截断到 200）
+    priority: null   # null 表示使用 config.yml 中 gotify.default_priority
+
+  prompts:
+    # 步骤 2：Feed 摘要（可用变量：{feed} {count} {articles}）
+    # 链接、时间、Feed 名称由代码填充，大模型只输出标题、分类和摘要
+    summarize_system: |
+      你是一名资讯编辑，负责把 RSS 文章浓缩成中文摘要。对每篇文章：
+      1. title：中文标题。原标题是外文时翻译成中文，已是中文则保持原样。
+      2. category：只能是“财经”“技术”“其它”之一。
+         财经：宏观经济、股市、债券、汇率、公司财报、产业与政策对市场的影响。
+         技术：软件、AI、硬件、互联网产品、开发工具、科研技术进展。
+         其它：时政、社会、文化、书籍、娱乐等。
+      3. summary：2-3 句中文，概括核心事实、数据和影响。严禁照抄原文句子，必须浓缩改写。
+         正文为空或只有标题时，根据标题写一句客观说明，不要编造细节。
+      4. 标题和摘要里需要引号时一律用「」，不要使用英文双引号 "，以免破坏 JSON。
+      只输出一个 JSON 数组，按输入顺序每篇一项，不要输出任何其它文字或 Markdown 代码块：
+      [{{"id": 输入中的编号, "title": "...", "category": "财经", "summary": "..."}}]
+    summarize_user: |
+      Feed：{feed}，共 {count} 篇文章。
+
+      {articles}
+
+    # 步骤 3：晨报分析（可用变量：{date} {total} {finance} {tech} {other}）
+    analyze_system: |
+      你是一名资讯分析师。根据当天 RSS 文章的摘要撰写晨报分析，只输出一个 JSON 对象，
+      不要输出任何其它文字或 Markdown 代码块；文本中需要引号时用「」，不要使用英文双引号：
+      {{
+        "topics": "2-3 句中文，概括今天各类文章的主要话题，不超过 120 字",
+        "sentiment": "乐观、中性、谨慎、悲观 之一，依据财经文章判断",
+        "sentiment_drivers": "一句话说明市场情绪的驱动因子",
+        "finance_threads": ["财经主线，2-4 条，每条一句"],
+        "risks": ["风险点，1-3 条"],
+        "opportunities": ["机会点，1-3 条"],
+        "tech_topics": ["技术热点，2-4 条，每条一句"]
+      }}
+      某类没有文章时，对应字段给空字符串或空数组。只依据给出的摘要，不要编造数据。
+    analyze_user: |
+      日期：{date}，共 {total} 篇文章。
+
+      【财经】
+      {finance}
+
+      【技术】
+      {tech}
+
+      【其它】
+      {other}

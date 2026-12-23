@@ -110,6 +110,12 @@ async def root():
                 "path": "/api/email-digest",
                 "method": "POST",
                 "description": "Fetch mails, summarize with LLM agents, publish to MediaWiki and notify via Gotify"
+            },
+            {
+                "name": "RSS Brief",
+                "path": "/api/rss-brief",
+                "method": "POST",
+                "description": "Fetch Stringer RSS stories, summarize with LLM agents, publish to MediaWiki and notify via Gotify"
             }
         ]
     }
@@ -270,7 +276,7 @@ app.add_api_route("/mcp/stringer-rss", stringer_rss_mcp_endpoint, methods=["GET"
 
 
 # Workflow 端点
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from workflow_email_digest import run_email_digest, is_running as email_digest_running
 
 
@@ -291,6 +297,31 @@ async def email_digest_endpoint(
     return await run_email_digest(
         publish_wiki=body.publish_wiki,
         push_notification=body.push_notification,
+    )
+
+
+from workflow_rss_brief import run_rss_brief, is_running as rss_brief_running
+
+
+class RssBriefRequest(BaseModel):
+    publish_wiki: bool = True
+    push_notification: bool = True
+    hours: Optional[int] = Field(default=None, ge=1, le=720)  # 覆盖 workflow.yml 中的 fetch.hours
+
+
+@app.post("/api/rss-brief")
+async def rss_brief_endpoint(
+    body: Optional[RssBriefRequest] = None,
+    authenticated: bool = Depends(verify_token)
+):
+    """启动 RSS 晨报工作流，执行完成后返回结果和过程数据。"""
+    if rss_brief_running():
+        raise HTTPException(status_code=409, detail="RSS brief workflow is already running")
+    body = body or RssBriefRequest()
+    return await run_rss_brief(
+        publish_wiki=body.publish_wiki,
+        push_notification=body.push_notification,
+        hours=body.hours,
     )
 
 
