@@ -116,6 +116,12 @@ async def root():
                 "path": "/api/rss-brief",
                 "method": "POST",
                 "description": "Fetch Stringer RSS stories, summarize with LLM agents, publish to MediaWiki and notify via Gotify"
+            },
+            {
+                "name": "Upload Memory",
+                "path": "/api/upload-memory",
+                "method": "POST",
+                "description": "Export Octop agent memories from SQLite to MediaWiki and notify via Gotify"
             }
         ]
     }
@@ -322,6 +328,31 @@ async def rss_brief_endpoint(
         publish_wiki=body.publish_wiki,
         push_notification=body.push_notification,
         hours=body.hours,
+    )
+
+
+from workflow_upload_memory import run_upload_memory, is_running as upload_memory_running
+
+
+class UploadMemoryRequest(BaseModel):
+    publish_wiki: bool = True
+    push_notification: bool = True
+    agent_id: Optional[str] = None  # 仅上传指定 agent（agent 目录名）
+
+
+@app.post("/api/upload-memory")
+async def upload_memory_endpoint(
+    body: Optional[UploadMemoryRequest] = None,
+    authenticated: bool = Depends(verify_token)
+):
+    """启动 Octop 记忆上传工作流，执行完成后返回结果和过程数据。"""
+    if upload_memory_running():
+        raise HTTPException(status_code=409, detail="Upload memory workflow is already running")
+    body = body or UploadMemoryRequest()
+    return await run_upload_memory(
+        publish_wiki=body.publish_wiki,
+        push_notification=body.push_notification,
+        agent_id=body.agent_id,
     )
 
 

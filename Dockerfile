@@ -15,6 +15,7 @@ COPY mcp_mediawiki.py .
 COPY mcp_stringer_rss.py .
 COPY workflow_email_digest.py .
 COPY workflow_rss_brief.py .
+COPY workflow_upload_memory.py .
 COPY config/ config/
 
 # 暴露端口
