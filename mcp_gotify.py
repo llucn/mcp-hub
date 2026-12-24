@@ -40,6 +40,10 @@ def push_notification(title: str, message: str, priority: int = None) -> str:
     # Truncate title and message to max length
     title = title[:50] if title else ""
     message = message[:200] if message else ""
+
+    # Gotify 要求 message 非空，否则返回 400 Bad Request
+    if not message.strip():
+        return "❌ Failed to send notification: message is empty"
     
     # Use default priority from config if not provided
     if priority is None:
@@ -63,6 +67,10 @@ def push_notification(title: str, message: str, priority: int = None) -> str:
     try:
         # Send notification to Gotify
         response = requests.post(url, headers=headers, data=data, timeout=10)
+        if response.status_code >= 400:
+            detail = (response.text or "").strip().replace("\n", " ")[:300]
+            return (f"❌ Failed to send notification: {response.status_code} "
+                    f"for url: {url}" + (f" ({detail})" if detail else ""))
         response.raise_for_status()
         
         result = response.json()
