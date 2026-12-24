@@ -60,7 +60,7 @@ NOTIFY_CFG = WF_CONFIG.get("notify", {}) or {}
 PROMPTS = WF_CONFIG.get("prompts", {}) or {}
 
 
-def _build_llm() -> ChatAnthropic:
+def _build_llm(max_tokens: Optional[int] = None) -> ChatAnthropic:
     mcp_cfg = APP_CONFIG.get("mcp", {}) or {}
     base_url = mcp_cfg.get("anthropic_base_url")
     token = mcp_cfg.get("anthropic_auth_token")
@@ -69,7 +69,7 @@ def _build_llm() -> ChatAnthropic:
     kwargs = dict(
         model=LLM_CFG.get("model", "claude-sonnet-5-6"),
         api_key=token,
-        max_tokens=int(LLM_CFG.get("max_tokens", 1024)),
+        max_tokens=int(max_tokens or LLM_CFG.get("max_tokens", 4096)),
         timeout=LLM_CFG.get("timeout", 120),
         max_retries=int(LLM_CFG.get("max_retries", 2)),
     )
@@ -354,13 +354,23 @@ async def merge_agent(state: DigestState) -> dict:
             for m in mails
         )
         try:
-            chain = _prompt("topics_system", "topics_user") | _build_llm() | StrOutputParser()
-            topics = await chain.ainvoke(
-                {"date": date, "total": total, "digest": digest,
-                 "max_chars": int(PROMPTS.get("topics_max_chars", 120))},
-                config={"run_name": "merge_agent.topics", "tags": ["email-digest", "merge"]},
-            )
-            topics = " ".join(topics.split())
+            # 话题提炼是思考型模型的短输出任务：若 max_tokens 偏小，思考会耗尽预算，
+            # 返回 stop_reason=max_tokens 且没有 text 块，解析结果为空串。这里留足预算并重试。
+            topics_tokens = max(int(LLM_CFG.get("max_tokens", 4096)), 4096)
+            chain = (_prompt("topics_system", "topics_user")
+                     | _build_llm(max_tokens=topics_tokens) | StrOutputParser())
+            topics = ""
+            for _ in range(3):
+                out = await chain.ainvoke(
+                    {"date": date, "total": total, "digest": digest,
+                     "max_chars": int(PROMPTS.get("topics_max_chars", 120))},
+                    config={"run_name": "merge_agent.topics", "tags": ["email-digest", "merge"]},
+                )
+                topics = " ".join((out or "").split())
+                if topics:
+                    break
+            if not topics:
+                raise RuntimeError("模型未返回有效话题（可能被 max_tokens 截断）")
         except Exception as e:  # 话题提炼失败不阻断日报
             errors.append({"step": "merge_agent", "error": f"{type(e).__name__}: {e}"})
             topics = f"今日共 {total} 封邮件，其中重点 {important} 封。"
@@ -464,6 +474,10 @@ async def notify(state: DigestState) -> dict:
 
     title = NOTIFY_CFG.get("title", "邮件日报 — {date}").format(date=state["date"])
     message = Path(state["main_topics_path"]).read_text(encoding="utf-8").strip()
+    if not message:  # Gotify 要求 message 非空，空消息会返回 400
+        stats = state.get("stats") or {}
+        message = (f"今日共 {stats.get('total', 0)} 封邮件，"
+                   f"其中重点 {stats.get('important', 0)} 封。")
     max_chars = int(NOTIFY_CFG.get("max_chars", 200))
     if len(message) > max_chars:  # 自行截断并加省略号，避免被 mcp_gotify 硬截断
         message = message[:max_chars - 1].rstrip("，、；, ") + "…"
