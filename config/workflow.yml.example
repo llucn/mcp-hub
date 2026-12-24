@@ -159,3 +159,30 @@ rss_brief:
 
       【其它】
       {other}
+
+upload_memory:
+  # 输出根目录，每次运行在其下创建 {YYYY-MM-DD HH:mm:ss} 子目录
+  output_dir: /tmp/upload-memory
+  timezone: Asia/Shanghai
+  # Octop agent 根目录：每个子目录包含 SOUL.md 等文件和 .octop/memory.sqlite
+  agents_root: /home/lu/data/agents
+
+  # 步骤 2：并发的上传 Agent 数（实际 MediaWiki 请求内部串行）
+  upload:
+    max_agents: 2
+
+  # LangSmith 追踪：仅当 enabled 为 true 且环境变量 LANGSMITH_API_KEY 已设置时生效
+  langsmith:
+    enabled: false
+    project: upload-memory
+
+  # 步骤 3：MediaWiki 页面
+  wiki:
+    page_prefix: "Octop Memory"   # 全局索引页标题，子页面为 <prefix>/<Agent>[/Atoms|/<Entity>]
+    summary: "Bot: upload Octop agent memory {date}"
+
+  # 步骤 4：Gotify 通知
+  notify:
+    title: "Octop memory uploaded {date}"   # 需不超过 50 字符（mcp_gotify 标题上限）
+    max_chars: 200   # Gotify 消息长度上限
+    priority: null   # null 表示使用 config.yml 中 gotify.default_priority
